@@ -3,8 +3,8 @@
 // Pipeline: CSV rows → create candidates → AI screen each → email shortlisted ones
 //
 import Groq from "groq-sdk";
-import nodemailer from "nodemailer";
 import prisma from "../../config/db.js";
+import { sendEmail } from "../../config/mailer.js";
 
 // ── Groq client ──────────────────────────────────────────────────────────────
 function getGroq() {
@@ -13,27 +13,8 @@ function getGroq() {
 }
 
 // ── Mailer ───────────────────────────────────────────────────────────────────
-function getTransporter() {
-  return nodemailer.createTransport({
-    host:   process.env.SMTP_HOST  || "smtp.gmail.com",
-    port:   Number(process.env.SMTP_PORT) || 587,
-    secure: process.env.SMTP_SECURE === "true",
-    auth:   { user: process.env.SMTP_USER, pass: process.env.SMTP_PASS },
-  });
-}
-
 async function sendShortlistEmail({ candidateEmail, candidateName, score, companyName }) {
-  if (!process.env.SMTP_USER || !process.env.SMTP_PASS) {
-    console.warn("[BulkScreen] SMTP not configured — skipping email for", candidateEmail);
-    return false;
-  }
-  try {
-    const transporter = getTransporter();
-    await transporter.sendMail({
-      from:    `"${companyName || "HireOS"}" <${process.env.SMTP_USER}>`,
-      to:      candidateEmail,
-      subject: `Congratulations! You've been shortlisted 🎉`,
-      html: `
+  const html = `
         <div style="font-family:sans-serif;max-width:520px;margin:0 auto;padding:32px">
           <h2 style="color:#6366f1;margin-bottom:8px">You've been shortlisted!</h2>
           <p style="color:#374151">Hi <strong>${candidateName}</strong>,</p>
@@ -47,13 +28,14 @@ async function sendShortlistEmail({ candidateEmail, candidateName, score, compan
           <p style="color:#6b7280">Our team will be in touch shortly with next steps. Stay tuned!</p>
           <p style="color:#9ca3af;font-size:12px;margin-top:32px">— ${companyName || "HireOS"} Hiring Team</p>
         </div>
-      `,
-    });
-    return true;
-  } catch (err) {
-    console.error("[BulkScreen] Email failed for", candidateEmail, err.message);
-    return false;
-  }
+      `;
+  const result = await sendEmail({
+    to: candidateEmail,
+    subject: `Congratulations! You've been shortlisted 🎉`,
+    html,
+    fromName: companyName || "HireOS",
+  });
+  return result.sent;
 }
 
 // ── AI Screening (lightweight — uses candidate info, no resume needed) ────────
@@ -76,7 +58,7 @@ Candidate:
 
   try {
     const res = await groq.chat.completions.create({
-      model:       "llama-3.3-70b-versatile",
+      model:       process.env.GROQ_MODEL || "openai/gpt-oss-120b",
       messages:    [{ role: "user", content: prompt }],
       temperature: 0.2,
       max_tokens:  256,
@@ -100,15 +82,19 @@ Candidate:
 
 // ── Main pipeline ─────────────────────────────────────────────────────────────
 export async function bulkImportAndScreen({ rows, minScore = 70, sendEmails = true, userId }) {
+  if (!userId) throw { status: 401, message: "Authenticated userId is required" };
+
   const STAGE_MAP = {
     new: "NEW", screened: "SCREENED", interview: "INTERVIEW",
     offer: "OFFER", hired: "HIRED", rejected: "REJECTED",
   };
 
-  // Get recruiter info for emails
-  const recruiter = userId
-    ? await prisma.user.findUnique({ where: { id: userId }, select: { name: true, company: true } })
-    : null;
+  // Get recruiter info for emails & company-scoped duplicate check
+  const recruiter = await prisma.user.findUnique({
+    where: { id: userId },
+    select: { name: true, company: true },
+  });
+  const company = recruiter?.company || null;
 
   const results = {
     total:      rows.length,
@@ -125,10 +111,22 @@ export async function bulkImportAndScreen({ rows, minScore = 70, sendEmails = tr
     const name  = String(row.name  || "").trim();
     if (!name || !email) { results.skipped++; continue; }
 
-    // 1. Create candidate (skip duplicate emails)
+    // 1. Create candidate (skip duplicate emails within same company)
     let candidate;
     try {
-      const existing = await prisma.candidate.findFirst({ where: { email } });
+      const existing = company
+        ? await prisma.candidate.findFirst({
+            where: {
+              email,
+              OR: [
+                { job: { owner: { company } } },
+                { screenings: { some: { user: { company } } } },
+              ],
+            },
+          })
+        : await prisma.candidate.findFirst({
+            where: { email, screenings: { some: { userId } } },
+          });
       if (existing) {
         candidate = existing;
         results.skipped++;
@@ -170,7 +168,7 @@ export async function bulkImportAndScreen({ rows, minScore = 70, sendEmails = tr
         parsedData:  { name: candidate.name, summary: aiResult.summary, skills: aiResult.skills },
         interviewQs: [],
         candidateId: candidate.id,
-        userId:      userId || null,
+        userId,
       },
     });
 

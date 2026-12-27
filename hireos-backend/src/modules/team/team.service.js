@@ -3,6 +3,7 @@ import crypto from "crypto";
 import bcrypt from "bcryptjs";
 import jwt from "jsonwebtoken";
 import prisma from "../../config/db.js";
+import { sendEmail } from "../../config/mailer.js";
 
 const INVITE_TOKEN_EXPIRES_IN = "3d";
 
@@ -22,11 +23,6 @@ function generateTempPassword() {
 }
 
 async function sendInviteEmail({ email, name, inviterName, company, setPasswordUrl, loginUrl, tempPassword }) {
-  if (!process.env.BREVO_API_KEY) {
-    console.warn("[Mailer] BREVO_API_KEY not set — skipping team invite email.");
-    return { sent: false, reason: "BREVO_API_KEY not configured" };
-  }
-
   const html = `
     <div style="font-family:Arial,sans-serif;max-width:600px;margin:auto;border:1px solid #e5e7eb;border-radius:8px;overflow:hidden">
       <div style="background:#6366f1;padding:24px 32px">
@@ -51,33 +47,11 @@ async function sendInviteEmail({ email, name, inviterName, company, setPasswordU
     </div>
   `;
 
-  try {
-    const res = await fetch("https://api.brevo.com/v3/smtp/email", {
-      method: "POST",
-      headers: { "Content-Type": "application/json", "api-key": process.env.BREVO_API_KEY },
-      body: JSON.stringify({
-        sender: { name: "HireOS Recruitment", email: process.env.BREVO_SENDER_EMAIL },
-        to: [{ email, name }],
-        subject: "You've been invited to HireOS",
-        htmlContent: html,
-      }),
-    });
-    if (!res.ok) {
-      const err = await res.json();
-      throw new Error(err?.message || JSON.stringify(err));
-    }
-    console.log(`[Mailer] Invite email sent to ${email}`);
-    return { sent: true };
-  } catch (err) {
-    // SECURITY/UX: previously this error was only logged and silently
-    // swallowed, so the invite would appear to "succeed" in the UI even
-
-    // when Brevo rejected the send (e.g. unverified sender, trial-account
-    // recipient restrictions, daily limit hit). We now surface this back
-    // to inviteMember() so the admin isn't left guessing.
-    console.error("[Mailer] Failed to send invite email:", err.message);
-    return { sent: false, reason: err.message };
-  }
+  return sendEmail({
+    to: email,
+    subject: "You've been invited to HireOS",
+    html,
+  });
 }
 
 export async function listTeam(requesterId) {
@@ -152,16 +126,13 @@ export async function inviteMember({ name, email, role }, inviterId) {
   });
 
   // The team member is always created even if the email fails to send —
-  // that part isn't the point of failure. But without this, an admin on a
-  // restrictive Brevo trial plan would have no way to know the email never
-  // went out, and no way to get the invite link to the person manually.
+  // that part isn't the point of failure. Surface the fallback link and
+  // temp password if SMTP delivery fails so the admin isn't left guessing.
   return {
     ...user,
     emailSent: emailResult.sent,
     ...(emailResult.sent ? {} : { setPasswordUrl, tempPassword, emailError: emailResult.reason }),
   };
-
-  return user;
 }
 
 export async function resendInvite(memberId, requesterId) {

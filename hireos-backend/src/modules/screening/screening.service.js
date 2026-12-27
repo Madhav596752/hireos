@@ -59,9 +59,10 @@ JOB DESCRIPTION:
 ${jobDescription || "Not provided. Evaluate resume on general professional merit."}`;
 
   let raw;
+  const model = process.env.GROQ_MODEL || "openai/gpt-oss-120b";
   try {
     const completion = await groq.chat.completions.create({
-      model: "llama-3.3-70b-versatile", // fast + free model
+      model,
       messages: [{ role: "user", content: prompt }],
       temperature: 0.3,
       max_tokens: 2048,
@@ -149,7 +150,7 @@ Return ONLY a JSON array of strings. No markdown, no backticks:
 ["question1", "question2", ...]`;
 
   const completion = await groq.chat.completions.create({
-    model: "llama-3.3-70b-versatile",
+    model: process.env.GROQ_MODEL || "openai/gpt-oss-120b",
     messages: [{ role: "user", content: prompt }],
     temperature: 0.5,
     max_tokens: 1024,
@@ -164,15 +165,39 @@ Return ONLY a JSON array of strings. No markdown, no backticks:
   return JSON.parse(cleaned.slice(start, end + 1));
 }
 
-export async function listScreenings(candidateId) {
+export async function listScreenings(candidateId, requesterId) {
+  const requester = await prisma.user.findUnique({
+    where: { id: requesterId },
+    select: { company: true },
+  });
+  const companyFilter = requester?.company
+    ? { user: { company: requester.company } }
+    : { userId: requesterId };
+
   return prisma.screening.findMany({
-    where:   { candidateId },
+    where:   { candidateId, ...companyFilter },
     orderBy: { createdAt: "desc" },
   });
 }
 
-export async function getScreening(id) {
-  const s = await prisma.screening.findUnique({ where: { id } });
+export async function getScreening(id, requesterId) {
+  const s = await prisma.screening.findUnique({
+    where: { id },
+    include: { user: { select: { company: true } } },
+  });
   if (!s) throw { status: 404, message: "Screening not found" };
-  return s;
+
+  if (requesterId) {
+    const requester = await prisma.user.findUnique({
+      where: { id: requesterId },
+      select: { company: true },
+    });
+    const sameCompany = requester?.company && s.user?.company === requester.company;
+    const isOwner = s.userId === requesterId;
+    if (!sameCompany && !isOwner) {
+      throw { status: 403, message: "Access denied" };
+    }
+  }
+  const { user: _, ...screening } = s;
+  return screening;
 }

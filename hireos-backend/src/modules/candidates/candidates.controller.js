@@ -72,7 +72,7 @@ export async function updateCandidate(req, res) {
     if (req.body.stage && !VALID_STAGES.includes(String(req.body.stage).toUpperCase())) {
       return res.status(400).json({ error: `stage must be one of: ${VALID_STAGES.join(", ")}` });
     }
-    const candidate = await candidatesService.updateCandidate(req.params.id, req.body);
+    const candidate = await candidatesService.updateCandidate(req.params.id, req.body, req.user.id);
     res.json(candidate);
   } catch (err) {
     handleError(res, err);
@@ -81,7 +81,7 @@ export async function updateCandidate(req, res) {
 
 export async function deleteCandidate(req, res) {
   try {
-    const result = await candidatesService.deleteCandidate(req.params.id);
+    const result = await candidatesService.deleteCandidate(req.params.id, req.user.id);
     res.json(result);
   } catch (err) {
     handleError(res, err);
@@ -95,7 +95,7 @@ export async function updateStage(req, res) {
     if (!VALID_STAGES.includes(String(stage).toUpperCase())) {
       return res.status(400).json({ error: `stage must be one of: ${VALID_STAGES.join(", ")}` });
     }
-    const candidate = await candidatesService.updateStage(req.params.id, stage);
+    const candidate = await candidatesService.updateStage(req.params.id, stage, req.user.id);
     res.json(candidate);
   } catch (err) {
     handleError(res, err);

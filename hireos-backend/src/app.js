@@ -56,8 +56,10 @@ const authLimiter = rateLimit({
   max: 30,
   message: { error: "Too many attempts, try again in 15 minutes." },
 });
-app.use("/api/auth/login",    authLimiter);
-app.use("/api/auth/register", authLimiter);
+app.use("/api/auth/login",           authLimiter);
+app.use("/api/auth/register",        authLimiter);
+app.use("/api/auth/forgot-password", authLimiter);
+app.use("/api/auth/reset-password",  authLimiter);
 
 app.get("/health", (_, res) =>
   res.json({ status: "ok", ts: new Date().toISOString() })
@@ -77,7 +79,10 @@ app.use((req, res) => {
 
 app.use((err, req, res, next) => {
   console.error("[Unhandled Error]", err);
-  res.status(err.status || 500).json({ error: err.message || "Internal server error" });
+  const status = err.status || 500;
+  // Never expose internal/unexpected 500 details to clients
+  const message = status >= 500 && !err.status ? "Internal server error" : (err.message || "Internal server error");
+  res.status(status).json({ error: message });
 });
 
 // ← UPDATED: DB connect pehle, phir server start

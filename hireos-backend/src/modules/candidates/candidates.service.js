@@ -100,19 +100,32 @@ export async function getCandidate(id, requesterId) {
   });
   if (!candidate) throw { status: 404, message: "Candidate not found" };
 
-  // Isolation guard
+  // Isolation guard — check both linked-job company and screening-owner company
   if (requesterId) {
     const requester = await prisma.user.findUnique({
       where:  { id: requesterId },
       select: { company: true, role: true },
     });
 
-    if (
-      requester.company &&
-      candidate.job?.owner?.company &&
-      candidate.job.owner.company !== requester.company
-    ) {
-      throw { status: 403, message: "Access denied" };
+    const jobCompany = candidate.job?.owner?.company || null;
+    if (jobCompany) {
+      if (!requester.company || jobCompany !== requester.company) {
+        throw { status: 403, message: "Access denied" };
+      }
+    } else {
+      // Unlinked candidate: verify at least one screening belongs to requester's company (or requester)
+      const allowed = await prisma.screening.findFirst({
+        where: {
+          candidateId: id,
+          ...(requester.company
+            ? { user: { company: requester.company } }
+            : { userId: requesterId }),
+        },
+        select: { id: true },
+      });
+      if (!allowed) {
+        throw { status: 403, message: "Access denied" };
+      }
     }
   }
 
@@ -120,6 +133,23 @@ export async function getCandidate(id, requesterId) {
 }
 
 export async function createCandidate(data, userId) {
+  // Security: if a jobId is supplied, verify it belongs to the creator's company
+  if (data.jobId && userId) {
+    const [requester, job] = await Promise.all([
+      prisma.user.findUnique({ where: { id: userId }, select: { company: true } }),
+      prisma.job.findUnique({
+        where: { id: data.jobId },
+        select: { ownerId: true, owner: { select: { company: true } } },
+      }),
+    ]);
+    if (!job) throw { status: 404, message: "Job not found" };
+    const sameCompany = requester?.company && job.owner?.company === requester.company;
+    const ownJob = job.ownerId === userId;
+    if (!sameCompany && !ownJob) {
+      throw { status: 403, message: "Access denied" };
+    }
+  }
+
   // FIX: previously a manually-added candidate with no jobId had no company
   // association at all, so listCandidates' company-scope filter silently
   // excluded it on the very next fetch (looked like "data disappearing").
@@ -186,24 +216,21 @@ export async function bulkCreateCandidates(rows, userId) {
         results.skipped++;
         continue;
       }
-      await prisma.candidate.create({ data: row });
+      const created = await prisma.candidate.create({ data: row });
 
       // Create a minimal screening record so this candidate appears in company-scoped list
       // (listCandidates filter requires either a job link OR a screening by company user)
       if (userId) {
-        const created = await prisma.candidate.findFirst({ where: { email: row.email }, select: { id: true } });
-        if (created) {
-          await prisma.screening.create({
-            data: {
-              candidateId: created.id,
-              userId,
-              matchScore:  0, // No AI screening done yet
-              insights:    [],
-              parsedData:  { source: "csv_import", name: row.name },
-              interviewQs: [],
-            },
-          });
-        }
+        await prisma.screening.create({
+          data: {
+            candidateId: created.id,
+            userId,
+            matchScore:  0, // No AI screening done yet
+            insights:    [],
+            parsedData:  { source: "csv_import", name: row.name },
+            interviewQs: [],
+          },
+        });
       }
 
       results.created++;
@@ -215,9 +242,8 @@ export async function bulkCreateCandidates(rows, userId) {
   return results;
 }
 
-export async function updateCandidate(id, data) {
-  const candidate = await prisma.candidate.findUnique({ where: { id } });
-  if (!candidate) throw { status: 404, message: "Candidate not found" };
+export async function updateCandidate(id, data, requesterId) {
+  await getCandidate(id, requesterId);
 
   if (data.stage) {
     data.stage = STAGE_MAP[data.stage.toLowerCase()] || data.stage.toUpperCase();
@@ -226,28 +252,16 @@ export async function updateCandidate(id, data) {
   return prisma.candidate.update({ where: { id }, data });
 }
 
-export async function deleteCandidate(id) {
-  const candidate = await prisma.candidate.findUnique({ where: { id } });
-  if (!candidate) throw { status: 404, message: "Candidate not found" };
+export async function deleteCandidate(id, requesterId) {
+  await getCandidate(id, requesterId);
   await prisma.candidate.delete({ where: { id } });
   return { message: "Candidate deleted" };
 }
 
-export async function updateStage(id, stage) {
+export async function updateStage(id, stage, requesterId) {
+  await getCandidate(id, requesterId);
   const normStage = STAGE_MAP[stage.toLowerCase()] || stage.toUpperCase();
   return prisma.candidate.update({ where: { id }, data: { stage: normStage } });
-}
-
-export async function semanticSearch(embedding, limit = 10) {
-  const results = await prisma.$queryRaw`
-    SELECT id, name, "appliedFor", score, stage, skills, location,
-           1 - (embedding <=> ${embedding}::vector) AS similarity
-    FROM candidates
-    WHERE embedding IS NOT NULL
-    ORDER BY embedding <=> ${embedding}::vector
-    LIMIT ${limit}
-  `;
-  return results;
 }
 
 // Candidate Recommendation Engine

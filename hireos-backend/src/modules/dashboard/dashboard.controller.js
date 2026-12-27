@@ -76,6 +76,7 @@ export async function getDashboardStats(req, res) {
       recentCandidates,
       stageCounts,
       topJobs,
+      funnelCandidates,
     ] = await Promise.all([
       prisma.candidate.count({ where: candidateFilter }),
 
@@ -111,11 +112,65 @@ export async function getDashboardStats(req, res) {
         orderBy: { applicants: "desc" },
         take:    5,
       }),
+
+      prisma.candidate.findMany({
+        where: {
+          ...candidateFilter,
+          createdAt: { gte: new Date(new Date().getFullYear(), new Date().getMonth() - 5, 1) },
+        },
+        select: { createdAt: true, stage: true },
+      }),
     ]);
 
     const stageMap = Object.fromEntries(
       stageCounts.map((s) => [s.stage, s._count.stage])
     );
+
+    // Build last 6 months real hiring funnel
+    const MONTH_NAMES = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+    const now = new Date();
+    const funnelBuckets = [];
+    const bucketIndex = new Map();
+    for (let i = 5; i >= 0; i--) {
+      const d = new Date(now.getFullYear(), now.getMonth() - i, 1);
+      const key = `${d.getFullYear()}-${d.getMonth()}`;
+      const bucket = { month: MONTH_NAMES[d.getMonth()], applied: 0, screened: 0, interviewed: 0, offered: 0 };
+      funnelBuckets.push(bucket);
+      bucketIndex.set(key, bucket);
+    }
+
+    const SCREENED_STAGES = new Set(["SCREENED", "INTERVIEW", "OFFER", "HIRED"]);
+    const INTERVIEW_STAGES = new Set(["INTERVIEW", "OFFER", "HIRED"]);
+    const OFFER_STAGES = new Set(["OFFER", "HIRED"]);
+
+    for (const c of funnelCandidates) {
+      const d = new Date(c.createdAt);
+      const bucket = bucketIndex.get(`${d.getFullYear()}-${d.getMonth()}`);
+      if (!bucket) continue;
+      bucket.applied += 1;
+      if (SCREENED_STAGES.has(c.stage)) bucket.screened += 1;
+      if (INTERVIEW_STAGES.has(c.stage)) bucket.interviewed += 1;
+      if (OFFER_STAGES.has(c.stage)) bucket.offered += 1;
+    }
+
+    // Build real stage breakdown percentages for donut chart
+    const STAGE_LABELS = [
+      ["NEW", "New"],
+      ["SCREENED", "Screened"],
+      ["INTERVIEW", "Interview"],
+      ["OFFER", "Offer"],
+      ["HIRED", "Hired"],
+      ["REJECTED", "Rejected"],
+    ];
+    const stageBreakdown = totalCandidates > 0
+      ? STAGE_LABELS
+          .map(([key, name]) => ({
+            name,
+            count: stageMap[key] || 0,
+            value: Math.round(((stageMap[key] || 0) / totalCandidates) * 100),
+          }))
+          .filter((s) => s.count > 0)
+      : [];
 
     res.json({
       kpis: [
@@ -132,6 +187,8 @@ export async function getDashboardStats(req, res) {
         hired:     stageMap.HIRED     || 0,
         rejected:  stageMap.REJECTED  || 0,
       },
+      funnelData: funnelBuckets,
+      stageBreakdown,
       recentActivity: recentCandidates.map((c) => ({
         id: c.id, name: c.name, stage: c.stage, score: c.score,
         appliedFor: c.appliedFor, createdAt: c.createdAt, avatarUrl: c.avatarUrl,

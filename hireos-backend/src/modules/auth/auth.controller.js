@@ -1,5 +1,6 @@
 // src/modules/auth/auth.controller.js
 import * as authService from "./auth.service.js";
+import { isCloudinaryConfigured, uploadBufferToCloudinary } from "../../config/cloudinary.js";
 
 function handleError(res, err) {
   const status = err.status || 500;
@@ -73,10 +74,19 @@ export async function updateProfile(req, res) {
 
 export async function uploadAvatar(req, res) {
   try {
-    if (!req.file?.path) {
+    if (!req.file?.buffer) {
       return res.status(400).json({ error: "avatar file is required" });
     }
-    const user = await authService.updateProfile(req.user.id, { avatarUrl: req.file.path });
+    if (!isCloudinaryConfigured()) {
+      return res.status(503).json({
+        error: "Cloudinary is not configured. Set CLOUDINARY_CLOUD_NAME, CLOUDINARY_API_KEY, and CLOUDINARY_API_SECRET in .env.",
+      });
+    }
+    const uploaded = await uploadBufferToCloudinary(req.file.buffer, {
+      folder: "hireos/avatars",
+      transformation: [{ width: 400, height: 400, crop: "fill" }],
+    });
+    const user = await authService.updateProfile(req.user.id, { avatarUrl: uploaded.secure_url });
     res.json(user);
   } catch (err) {
     handleError(res, err);

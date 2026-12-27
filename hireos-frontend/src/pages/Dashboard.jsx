@@ -12,7 +12,6 @@ import { ArrowDown, ArrowUp, Plus, RefreshCw, Loader2 } from "lucide-react";
 import { Link } from "react-router-dom";
 import { dashboardApi } from "@/api/dashboard";
 import { useAuth } from "@/context/AuthContext";
-import { FUNNEL_DATA, SOURCE_DATA, DEPARTMENT_DATA, TIME_TO_HIRE } from "@/data/dummy";
 
 const CHART_COLORS = [
   "hsl(var(--chart-1))", "hsl(var(--chart-2))", "hsl(var(--chart-3))",
@@ -71,9 +70,11 @@ export default function Dashboard() {
     return () => clearInterval(interval);
   }, [fetchStats]);
 
-  const kpis           = stats?.kpis          ?? [];
+  const kpis           = stats?.kpis           ?? [];
   const recentActivity = stats?.recentActivity ?? [];
   const pipeline       = stats?.pipeline       ?? {};
+  const funnelData     = stats?.funnelData     ?? [];
+  const stageBreakdown = stats?.stageBreakdown ?? [];
 
   const hour     = new Date().getHours();
   const greeting = hour < 12 ? "Good morning" : hour < 17 ? "Good afternoon" : "Good evening";
@@ -164,64 +165,81 @@ export default function Dashboard() {
         </Card>
       )}
 
-      {/* Charts — static demo data */}
+      {/* Charts — live API data */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
         <Card className="p-6 border border-border lg:col-span-2">
           <div className="flex items-center justify-between mb-4">
             <div>
               <div className="text-xs font-bold uppercase tracking-[0.2em] text-muted-foreground">Hiring funnel</div>
-              <h3 className="font-display text-lg font-semibold mt-1">Applicants → Offers</h3>
+              <h3 className="font-display text-lg font-semibold mt-1">Applicants → Offers (Last 6 months)</h3>
             </div>
-            <Badge variant="outline">Demo data</Badge>
+            <Badge variant="outline">Live</Badge>
           </div>
           <div className="h-64">
-            <ResponsiveContainer width="100%" height="100%">
-              <AreaChart data={FUNNEL_DATA}>
-                <defs>
-                  <linearGradient id="g1" x1="0" y1="0" x2="0" y2="1">
-                    <stop offset="5%"  stopColor={CHART_COLORS[0]} stopOpacity={0.4} />
-                    <stop offset="95%" stopColor={CHART_COLORS[0]} stopOpacity={0} />
-                  </linearGradient>
-                  <linearGradient id="g2" x1="0" y1="0" x2="0" y2="1">
-                    <stop offset="5%"  stopColor={CHART_COLORS[1]} stopOpacity={0.4} />
-                    <stop offset="95%" stopColor={CHART_COLORS[1]} stopOpacity={0} />
-                  </linearGradient>
-                </defs>
-                <CartesianGrid strokeDasharray="3 3" stroke="hsl(var(--border))" />
-                <XAxis dataKey="month" stroke="hsl(var(--muted-foreground))" fontSize={12} />
-                <YAxis stroke="hsl(var(--muted-foreground))" fontSize={12} />
-                <Tooltip content={<TooltipBox />} />
-                <Area type="monotone" dataKey="applied"     stroke={CHART_COLORS[0]} fill="url(#g1)" />
-                <Area type="monotone" dataKey="screened"    stroke={CHART_COLORS[1]} fill="url(#g2)" />
-                <Area type="monotone" dataKey="interviewed" stroke={CHART_COLORS[2]} fillOpacity={0} />
-                <Area type="monotone" dataKey="offered"     stroke={CHART_COLORS[4]} fillOpacity={0} />
-              </AreaChart>
-            </ResponsiveContainer>
+            {funnelData.every((m) => m.applied === 0) ? (
+              <div className="h-full flex items-center justify-center text-sm text-muted-foreground">
+                No applicants yet — funnel data will appear as candidates are added.
+              </div>
+            ) : (
+              <ResponsiveContainer width="100%" height="100%">
+                <AreaChart data={funnelData}>
+                  <defs>
+                    <linearGradient id="g1" x1="0" y1="0" x2="0" y2="1">
+                      <stop offset="5%"  stopColor={CHART_COLORS[0]} stopOpacity={0.4} />
+                      <stop offset="95%" stopColor={CHART_COLORS[0]} stopOpacity={0} />
+                    </linearGradient>
+                    <linearGradient id="g2" x1="0" y1="0" x2="0" y2="1">
+                      <stop offset="5%"  stopColor={CHART_COLORS[1]} stopOpacity={0.4} />
+                      <stop offset="95%" stopColor={CHART_COLORS[1]} stopOpacity={0} />
+                    </linearGradient>
+                  </defs>
+                  <CartesianGrid strokeDasharray="3 3" stroke="hsl(var(--border))" />
+                  <XAxis dataKey="month" stroke="hsl(var(--muted-foreground))" fontSize={12} />
+                  <YAxis allowDecimals={false} stroke="hsl(var(--muted-foreground))" fontSize={12} />
+                  <Tooltip content={<TooltipBox />} />
+                  <Area type="monotone" dataKey="applied"     stroke={CHART_COLORS[0]} fill="url(#g1)" />
+                  <Area type="monotone" dataKey="screened"    stroke={CHART_COLORS[1]} fill="url(#g2)" />
+                  <Area type="monotone" dataKey="interviewed" stroke={CHART_COLORS[2]} fillOpacity={0} />
+                  <Area type="monotone" dataKey="offered"     stroke={CHART_COLORS[4]} fillOpacity={0} />
+                </AreaChart>
+              </ResponsiveContainer>
+            )}
           </div>
         </Card>
 
         <Card className="p-6 border border-border">
-          <div className="text-xs font-bold uppercase tracking-[0.2em] text-muted-foreground mb-1">Source breakdown</div>
-          <h3 className="font-display text-lg font-semibold mt-1 mb-4">Where applicants come from</h3>
-          <div className="h-48">
-            <ResponsiveContainer width="100%" height="100%">
-              <PieChart>
-                <Pie data={SOURCE_DATA} cx="50%" cy="50%" innerRadius={45} outerRadius={70} dataKey="value" paddingAngle={2}>
-                  {SOURCE_DATA.map((_, i) => <Cell key={i} fill={CHART_COLORS[i % CHART_COLORS.length]} />)}
-                </Pie>
-                <Tooltip content={<TooltipBox />} />
-              </PieChart>
-            </ResponsiveContainer>
+          <div className="flex items-center justify-between mb-1">
+            <div className="text-xs font-bold uppercase tracking-[0.2em] text-muted-foreground">Stage breakdown</div>
+            <Badge variant="outline">Live</Badge>
           </div>
-          <div className="space-y-1.5 mt-2">
-            {SOURCE_DATA.map((s, i) => (
-              <div key={s.name} className="flex items-center text-xs">
-                <span className="h-2 w-2 rounded-full mr-2" style={{ background: CHART_COLORS[i % CHART_COLORS.length] }} />
-                <span className="text-muted-foreground">{s.name}</span>
-                <span className="ml-auto font-mono">{s.value}%</span>
+          <h3 className="font-display text-lg font-semibold mt-1 mb-4">Candidates by pipeline stage</h3>
+          {stageBreakdown.length === 0 ? (
+            <div className="h-48 flex items-center justify-center text-sm text-muted-foreground text-center">
+              No candidates yet.
+            </div>
+          ) : (
+            <>
+              <div className="h-48">
+                <ResponsiveContainer width="100%" height="100%">
+                  <PieChart>
+                    <Pie data={stageBreakdown} cx="50%" cy="50%" innerRadius={45} outerRadius={70} dataKey="value" paddingAngle={2}>
+                      {stageBreakdown.map((_, i) => <Cell key={i} fill={CHART_COLORS[i % CHART_COLORS.length]} />)}
+                    </Pie>
+                    <Tooltip content={<TooltipBox />} />
+                  </PieChart>
+                </ResponsiveContainer>
               </div>
-            ))}
-          </div>
+              <div className="space-y-1.5 mt-2">
+                {stageBreakdown.map((s, i) => (
+                  <div key={s.name} className="flex items-center text-xs">
+                    <span className="h-2 w-2 rounded-full mr-2" style={{ background: CHART_COLORS[i % CHART_COLORS.length] }} />
+                    <span className="text-muted-foreground">{s.name}</span>
+                    <span className="ml-auto font-mono">{s.count} ({s.value}%)</span>
+                  </div>
+                ))}
+              </div>
+            </>
+          )}
         </Card>
       </div>
 

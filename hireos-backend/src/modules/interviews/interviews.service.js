@@ -1,12 +1,9 @@
 // src/modules/interviews/interviews.service.js
 import prisma from "../../config/db.js";
+import { sendEmail } from "../../config/mailer.js";
 
 // ── Mailer ─────────────────────────────────────────────────────────────────
 async function sendInterviewInvite({ candidateEmail, candidateName, interview, recruiterName }) {
-  if (!process.env.BREVO_API_KEY) {
-    console.warn("[Mailer] BREVO_API_KEY not set — skipping email.");
-    return;
-  }
 
   const dateStr = new Date(interview.date).toLocaleString("en-IN", {
     dateStyle: "full",
@@ -57,29 +54,11 @@ async function sendInterviewInvite({ candidateEmail, candidateName, interview, r
     </div>
   `;
 
-  try {
-    const res = await fetch("https://api.brevo.com/v3/smtp/email", {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        "api-key": process.env.BREVO_API_KEY,
-      },
-      body: JSON.stringify({
-        sender: { name: "HireOS Recruitment", email: process.env.BREVO_SENDER_EMAIL },
-        to: [{ email: candidateEmail, name: candidateName }],
-        subject: `Interview Invitation: ${interview.title}`,
-        htmlContent: html,
-      }),
-    });
-
-    if (!res.ok) {
-      const err = await res.json();
-      throw new Error(JSON.stringify(err));
-    }
-    console.log(`[Mailer] Interview invite sent to ${candidateEmail}`);
-  } catch (err) {
-    console.error("[Mailer] Failed to send interview invite:", err.message);
-  }
+  return sendEmail({
+    to: candidateEmail,
+    subject: `Interview Invitation: ${interview.title}`,
+    html,
+  });
 }
 
 // ── CRUD ───────────────────────────────────────────────────────────────────
@@ -103,12 +82,22 @@ export async function scheduleInterview(data, recruiterId) {
   });
 
   const jobOwnerCompany = candidate.job?.owner?.company;
-  if (
-    recruiter.company &&
-    jobOwnerCompany &&
-    recruiter.company !== jobOwnerCompany
-  ) {
-    throw { status: 403, message: "You can only schedule interviews for candidates in your company." };
+  if (jobOwnerCompany) {
+    if (!recruiter.company || recruiter.company !== jobOwnerCompany) {
+      throw { status: 403, message: "You can only schedule interviews for candidates in your company." };
+    }
+  } else {
+    // Unlinked candidate: verify at least one screening belongs to recruiter's company (or recruiter)
+    const allowed = await prisma.screening.findFirst({
+      where: {
+        candidateId,
+        ...(recruiter.company ? { user: { company: recruiter.company } } : { userId: recruiterId }),
+      },
+      select: { id: true },
+    });
+    if (!allowed) {
+      throw { status: 403, message: "You can only schedule interviews for candidates in your company." };
+    }
   }
 
   const interview = await prisma.interview.create({

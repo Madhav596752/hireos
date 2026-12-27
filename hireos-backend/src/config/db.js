@@ -41,7 +41,7 @@ setInterval(async () => {
       console.error("❌ Reconnect failed:", err.message);
     }
   }
-}, 4 * 60 * 1000);
+}, 4 * 60 * 1000).unref();
 
 process.on("beforeExit", async () => {
   await prisma.$disconnect();

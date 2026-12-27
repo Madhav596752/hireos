@@ -3,15 +3,11 @@ import bcrypt from "bcryptjs";
 import jwt from "jsonwebtoken";
 import prisma from "../../config/db.js";
 import { signToken } from "../../middleware/auth.js";
+import { sendEmail } from "../../config/mailer.js";
 
 const RESET_TOKEN_EXPIRES_IN = "15m";
 
 async function sendPasswordResetEmail({ email, name, resetUrl }) {
-  if (!process.env.BREVO_API_KEY) {
-    console.warn("[Mailer] BREVO_API_KEY not set — skipping password reset email.");
-    return;
-  }
-
   const html = `
     <div style="font-family:Arial,sans-serif;max-width:600px;margin:auto;border:1px solid #e5e7eb;border-radius:8px;overflow:hidden">
       <div style="background:#6366f1;padding:24px 32px">
@@ -31,28 +27,11 @@ async function sendPasswordResetEmail({ email, name, resetUrl }) {
     </div>
   `;
 
-  try {
-    const res = await fetch("https://api.brevo.com/v3/smtp/email", {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        "api-key": process.env.BREVO_API_KEY,
-      },
-      body: JSON.stringify({
-        sender: { name: "HireOS Recruitment", email: process.env.BREVO_SENDER_EMAIL },
-        to: [{ email, name }],
-        subject: "Reset your HireOS password",
-        htmlContent: html,
-      }),
-    });
-    if (!res.ok) {
-      const err = await res.json();
-      throw new Error(JSON.stringify(err));
-    }
-    console.log(`[Mailer] Password reset email sent to ${email}`);
-  } catch (err) {
-    console.error("[Mailer] Failed to send password reset email:", err.message);
-  }
+  return sendEmail({
+    to: email,
+    subject: "Reset your HireOS password",
+    html,
+  });
 }
 
 export async function register({ name, email, password, company }) {
