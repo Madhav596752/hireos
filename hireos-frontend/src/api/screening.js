@@ -28,4 +28,6 @@ export const screeningApi = {
     api.get(`/screening/candidate/${candidateId}`),
 
   getScreening: (id) => api.get(`/screening/${id}`),
+
+  getJobStatus: (resumeJobId) => api.get(`/screening/jobs/${resumeJobId}`),
 };

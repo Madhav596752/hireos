@@ -28,7 +28,9 @@ export default function ResumeScreening() {
     const [candidates, setCandidates] = useState([]);
     const [loadingCandidates, setLoadingCandidates] = useState(false);
     const [fileError, setFileError] = useState("");
+    const [jobStatus, setJobStatus] = useState(null); // only set when backend returns resumeJobId (USE_FLOWFORGE=true)
     const fileRef = useRef();
+    const pollRef = useRef(null);
 
     const loadCandidates = async () => {
         if (candidates.length > 0) return;
@@ -81,6 +83,40 @@ export default function ResumeScreening() {
                 jobDescription,
             });
             clearInterval(timer);
+
+            // Only entered when USE_FLOWFORGE=true and enqueue succeeded (202 { resumeJobId, status: "queued" })
+            if (data?.resumeJobId) {
+                setJobStatus(data.status || "queued");
+                setProgress(35);
+                if (pollRef.current) clearInterval(pollRef.current);
+                pollRef.current = setInterval(async () => {
+                    try {
+                        const statusData = await screeningApi.getJobStatus(data.resumeJobId);
+                        setJobStatus(statusData.status);
+                        if (statusData.status === "processing") setProgress(65);
+                        if (statusData.status === "ready") {
+                            clearInterval(pollRef.current);
+                            pollRef.current = null;
+                            setProgress(100);
+                            setResult(statusData.screening);
+                            setPhase("done");
+                            toast.success(`Screening complete · ${statusData.screening?.matchScore ?? 0}% match`);
+                        } else if (statusData.status === "failed") {
+                            clearInterval(pollRef.current);
+                            pollRef.current = null;
+                            setPhase("error");
+                            toast.error(statusData.error || "Screening failed");
+                        }
+                    } catch {
+                        clearInterval(pollRef.current);
+                        pollRef.current = null;
+                        setPhase("error");
+                    }
+                }, 2000);
+                return;
+            }
+
+            setJobStatus(null);
             setProgress(100);
             setResult(data);
             setPhase("done");
@@ -92,7 +128,10 @@ export default function ResumeScreening() {
         }
     };
 
-    const reset = () => { setPhase("idle"); setProgress(0); setResult(null); setFile(null); setFileError(""); };
+    const reset = () => {
+        if (pollRef.current) { clearInterval(pollRef.current); pollRef.current = null; }
+        setPhase("idle"); setProgress(0); setResult(null); setFile(null); setFileError(""); setJobStatus(null);
+    };
 
     return (
         <div className="space-y-6" data-testid="screening-page">
@@ -199,6 +238,11 @@ export default function ResumeScreening() {
                             </div>
                             <Progress value={progress} className="w-full max-w-xs" />
                             <div className="font-mono text-xs text-muted-foreground">{progress}%</div>
+                            {jobStatus && (
+                                <Badge variant="outline" data-testid="flowforge-job-status" className="capitalize">
+                                    Status: {jobStatus}
+                                </Badge>
+                            )}
                         </div>
                     )}
 
@@ -209,6 +253,11 @@ export default function ResumeScreening() {
                                 <div className="font-display font-semibold text-lg">Screening complete!</div>
                                 <div className="text-sm text-muted-foreground">Results are shown on the right →</div>
                             </div>
+                            {jobStatus && (
+                                <Badge variant="outline" data-testid="flowforge-job-status" className="capitalize">
+                                    Status: {jobStatus}
+                                </Badge>
+                            )}
                             <Button variant="outline" onClick={reset}>
                                 <RefreshCw className="h-4 w-4 mr-1.5" /> Screen another
                             </Button>
@@ -218,6 +267,11 @@ export default function ResumeScreening() {
                     {phase === "error" && (
                         <div className="flex flex-col items-center justify-center text-center gap-4 py-8">
                             <div className="text-destructive font-medium">Screening failed. Check your API key and try again.</div>
+                            {jobStatus && (
+                                <Badge variant="destructive" data-testid="flowforge-job-status" className="capitalize">
+                                    Status: {jobStatus}
+                                </Badge>
+                            )}
                             <Button variant="outline" onClick={reset}><RefreshCw className="h-4 w-4 mr-1.5" /> Retry</Button>
                         </div>
                     )}

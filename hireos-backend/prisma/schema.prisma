@@ -174,3 +174,20 @@ model Interview {
   @@map("interviews")
 }
 
+model ResumeJob {
+  id             String   @id @default(uuid())
+  candidateId    String
+  jobId          String?
+  userId         String
+  jobDescription String?
+  resumeText     String?
+  resumeUrl      String?
+  status         String   @default("queued") // queued | processing | ready | failed
+  screeningId    String?
+  error          String?
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  @@map("resume_jobs")
+}
+

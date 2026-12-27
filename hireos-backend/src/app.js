@@ -13,6 +13,7 @@ import screeningRoutes  from "./modules/screening/screening.routes.js";
 import dashboardRoutes  from "./modules/dashboard/dashboard.routes.js";
 import interviewsRoutes from "./modules/interviews/interviews.routes.js";
 import teamRoutes       from "./modules/team/team.routes.js";
+import { handleParseResumeWebhook } from "./modules/screening/screening.controller.js";
 
 const app = express();
 
@@ -29,7 +30,10 @@ app.use(cors({
   allowedHeaders: ["Content-Type", "Authorization", "Cache-Control", "Pragma"],
 }));
 
-app.use(express.json({ limit: "10mb" }));
+app.use(express.json({
+  limit: "10mb",
+  verify: (req, _, buf) => { req.rawBody = buf; },
+}));
 app.use(express.urlencoded({ extended: true, limit: "10mb" }));
 
 if (process.env.NODE_ENV !== "test") {
@@ -72,6 +76,9 @@ app.use("/api/screening",  screeningRoutes);
 app.use("/api/dashboard",  dashboardRoutes);
 app.use("/api/interviews", interviewsRoutes);
 app.use("/api/team",       teamRoutes);
+
+// Internal webhook endpoint called by FlowForge (HMAC-verified, no user JWT)
+app.post("/internal/jobs/parse-resume", handleParseResumeWebhook);
 
 app.use((req, res) => {
   res.status(404).json({ error: `Route ${req.method} ${req.path} not found` });

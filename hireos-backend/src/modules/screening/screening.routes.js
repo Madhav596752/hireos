@@ -18,6 +18,9 @@ router.post(
 // Generate interview questions
 router.post("/questions", screeningController.generateInterviewQuestions);
 
+// Async FlowForge job status lookup (only queried when response contains resumeJobId)
+router.get("/jobs/:resumeJobId", screeningController.getResumeJobStatus);
+
 // Get all screenings for a candidate
 router.get("/candidate/:candidateId", screeningController.listScreenings);
 
